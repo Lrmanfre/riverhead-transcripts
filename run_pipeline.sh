@@ -214,16 +214,38 @@ if [ -f .git/index.lock ]; then
     fi
 fi
 
-git add -A 2>&1 | tee -a "$LOG_FILE"
+# SECURITY: publish ONLY the files this job is meant to produce. This repo is
+# public, so staging everything would put any stray file in this folder on the
+# internet overnight. Script and config changes must be committed by hand.
+PUBLISH_PATHS=(docs transcripts riverhead_meetings.csv riverhead_meetings_reversed.csv)
+git add -A -- "${PUBLISH_PATHS[@]}" 2>&1 | tee -a "$LOG_FILE"
 
-if git diff --cached --quiet; then
+if git diff --cached --quiet -- "${PUBLISH_PATHS[@]}"; then
     log "Nothing new to commit."
 else
-    git commit -m "Add new transcripts" 2>&1 | tee -a "$LOG_FILE"
+    git commit -m "Add new transcripts" -- "${PUBLISH_PATHS[@]}" 2>&1 | tee -a "$LOG_FILE"
+fi
+
+leftover="$(git status --porcelain)"
+if [ -n "$leftover" ]; then
+    log "NOTE: these changes were NOT published. Commit them by hand if you want them on GitHub:"
+    echo "$leftover" | tee -a "$LOG_FILE"
 fi
 
 # Refresh our view of origin so the ahead/behind math is accurate.
 git fetch origin main 2>&1 | tee -a "$LOG_FILE"
+
+# SECURITY: never merge unknown commits automatically. If GitHub has commits this
+# Mac does not, someone (maybe you, on github.com) changed the repo there. Merging
+# unattended could pull altered scripts onto this Mac and run them the next night.
+behind="$(git rev-list --count HEAD..origin/main)"
+if [ "$behind" -gt 0 ]; then
+    log "ERROR: GitHub has $behind commit(s) that are not on this Mac. Nothing was pushed."
+    git log --format='%h %ad %an: %s' --date=short HEAD..origin/main 2>&1 | tee -a "$LOG_FILE"
+    log "Review them on GitHub. If they are yours, run: git pull --no-rebase origin main"
+    log "Then run this script again."
+    exit 1
+fi
 
 pushed=0
 ahead="$(git rev-list --count origin/main..HEAD 2>/dev/null || echo 0)"
@@ -232,9 +254,9 @@ if [ "$ahead" -gt 0 ]; then
     if git push origin main 2>&1 | tee -a "$LOG_FILE"; then
         pushed=1
     else
-        # Non-fast-forward or transient failure: integrate origin, then retry once.
-        log "Push was rejected. Pulling (no-rebase) and retrying."
-        GIT_EDITOR=true git pull --no-rebase origin main 2>&1 | tee -a "$LOG_FILE"
+        # Transient failure (network, GitHub hiccup): wait, then retry once.
+        log "Push failed. Retrying once in 30 seconds."
+        sleep 30
         git push origin main 2>&1 | tee -a "$LOG_FILE"
         pushed=1
     fi

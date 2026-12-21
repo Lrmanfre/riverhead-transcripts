@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "ask": [
+      "Bash(git push *)",
+      "Bash(git * push *)",
+      "Bash(*run_pipeline.sh*)",
+      "Edit(support_config.json)"
+    ]
+  }
+}
